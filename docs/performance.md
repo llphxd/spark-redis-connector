@@ -2,20 +2,22 @@
 
 ## Packaged JAR checks
 
-The 0.2.0 working tree passed the following local checks with Java 17 and standalone Redis 7.4.2 on macOS arm64. Each row used a single unchanged shaded JAR. The harness checks the Spark version and the code sources of the provider, reader, writer and Jedis. It runs as a separate SparkSubmit process with no connector build directories on the classpath.
+The 0.2.2 release candidate passed the following local checks with Java 17 and standalone Redis 7.4.2 on macOS arm64. Each row used a single unchanged shaded JAR. The harness checks the Spark version and the code sources of the provider, reader, writer and Jedis. It runs as a separate SparkSubmit process with no connector build directories on the classpath.
 
 | Compile baseline | Runtime versions tested | Result |
 | --- | --- | --- |
 | Spark 3.3.4, Scala 2.12 | 3.3.4, 3.4.4, 3.5.1, 3.5.8 | All six layouts passed on each runtime |
-| Spark 4.0.0, Scala 2.13 | 4.0.0, 4.1.0, 4.1.4, 4.2.1 | All six layouts passed on each runtime |
+| Spark 4.0.0, Scala 2.13 | 4.0.0, 4.1.0, 4.1.4, 4.2.1, 4.3.0 | All six layouts passed on each runtime |
 
-The [probe](../dev/Compatibility.java) checks strings, field and wide hashes, sets, lists, and sorted sets. It compares collected rows and counts, tests overwrite with Decimal values, and queries scalar rows by equality and IN. A separate Scala integration test checks SCAN calls with Redis INFO commandstats and reads 2,048 entries per collection with a page size of 31. Both build baselines passed 29 tests each. Use a dedicated Redis server with no other clients when running it.
+The [probe](../dev/Compatibility.java) checks strings, field and wide hashes, sets, lists, and sorted sets. It compares collected rows and counts, tests overwrite with Decimal values, and queries scalar rows by equality and IN. A separate Scala integration test checks SCAN calls with Redis INFO commandstats and reads 2,048 entries per collection with a page size of 31. Both build baselines passed 33 tests each. Use a dedicated Redis server with no other clients when running it.
+
+The same nine runtimes were also checked locally with OpenLineage 1.56.0. COMPLETE events traced JDBC (H2) → Redis DB 3 → Parquet → Redis DB 0, including the two field mappings on each edge. This additional agent check is separate from the CI probe.
 
 The tests use local mode. They do not establish compatibility with all patch versions, vendor builds, remote executor classpaths, or Redis Cluster.
 
 ## Local benchmark
 
-[Benchmark.java](../dev/Benchmark.java) ran on Spark 4.2.1 with local[2], the Spark 4.0.0 build and Redis on loopback. Each run used 20,000 unique string keys, 64-byte values and a 600-second TTL. Two warm-ups preceded five timed actions per case. The samples below are sorted and include Spark job overhead.
+The following benchmark numbers are from 0.2.0. [Benchmark.java](../dev/Benchmark.java) ran on Spark 4.2.1 with local[2], the Spark 4.0.0 build and Redis on loopback. Each run used 20,000 unique string keys, 64-byte values and a 600-second TTL. Two warm-ups preceded five timed actions per case. The samples below are sorted and include Spark job overhead.
 
 | Operation | Samples (ms) | Median (ms) |
 | --- | --- | ---: |
@@ -35,7 +37,7 @@ Use JDK 17, Maven and an isolated Redis on localhost. The scripts default to por
 ```bash
 export REDIS_TEST_PORT=6379
 mvn -Pspark3,spark4 package
-dev/run.sh 3.5.8 spark3/target/*-all.jar
-dev/run.sh 4.2.1 spark4/target/*-all.jar
-dev/run.sh 4.2.1 spark4/target/*-all.jar Benchmark
+dev/run.sh 3.5.8 spark3/target/*-spark3_2.12-*-all.jar
+dev/run.sh 4.3.0 spark4/target/*-spark4_2.13-*-all.jar
+dev/run.sh 4.2.1 spark4/target/*-spark4_2.13-*-all.jar Benchmark
 ```

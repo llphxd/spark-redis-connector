@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](docs/releases/v0.2.2.md)
+
+- Include the Spark major version in Maven artifact IDs and JAR filenames (`spark3_2.12` and `spark4_2.13`). Update scripts that refer to the old filenames when upgrading.
+- Add Spark 4.3.0 to the compatibility matrix using the existing Spark 4.0.0 build baseline.
+- Run the full matrix on PRs and release tags, limit parallel jobs to three and retry transient Maven runtime download failures. Keep both builds and Redis integration tests on main.
+- Refresh GitHub Actions and restore guidance for testing unlisted Spark versions.
+
 ## [0.2.1](docs/releases/v0.2.1.md)
 
 - Expose Redis dataset identifiers through Spark DataSource V2 for OpenLineage [#25](https://github.com/llphxd/spark-redis-connector/issues/25). No new runtime dependency is required.
