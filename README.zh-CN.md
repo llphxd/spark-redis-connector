@@ -21,35 +21,22 @@ Redis Streams 会单独设计，因为批读取 Streams 和 Structured Streaming
 
 ## 兼容性
 
-| 组件 | 支持版本 |
-| --- | --- |
-| Spark | `3.3.x`, `3.4.x`, `3.5.x` |
-| Scala binary version | `2.12` |
-| Java 字节码目标版本 | `8` |
-| Redis client | Jedis `5.1.5` |
-| Artifact | `spark-redis-connector_2.12` |
+| Spark | Scala | Maven | JAR |
+| --- | --- | --- | --- |
+| 3.3.4, 3.4.4, 3.5.1, 3.5.8 | 2.12 | `mvn package` | `spark-redis-connector_2.12-<version>-all.jar` |
+| 4.0.0, 4.1.0, 4.1.4, 4.2.1 | 2.13 | `mvn -Pspark4 package` | `spark-redis-connector_2.13-<version>-all.jar` |
 
-请使用所选 Spark 发行版支持的 Java 版本。本项目的 CI 使用 Java 17。
-
-Spark `3.2.x` 及以下、Spark `4.x` 及以上未在当前 release 中声明支持。它们可能可以运行，但需要你基于自己的 Spark 和 Redis 运行环境自行验证。
+使用 JDK 17 和 Jedis 5.1.5。CI 只用 Spark 3.3.4、4.0.0 各编译一次，再将对应的同一个 JAR 交给表中各版本运行。Scala 2.12 和 2.13 的 JAR 不能混用。
 
 ## 快速开始
 
-本文档对应 `main` 分支，可能包含尚未发布的改动。使用发布版 JAR 时，请查看对应 [Git 标签](https://github.com/llphxd/spark-redis-connector/tags) 下的 README。
+从 [GitHub Releases](https://github.com/llphxd/spark-redis-connector/releases) 选择匹配 Scala 版本的 `-all.jar`，或运行 `mvn -Pspark3,spark4 package`，输出位于 `spark3/target/` 和 `spark4/target/`。示例使用 Spark 3，请将 `<version>` 换成版本号，Spark 4 用户改用 `_2.13`。历史版本的功能请以对应标签的 README 为准。
 
-从 [GitHub Releases](https://github.com/llphxd/spark-redis-connector/releases) 下载 release jar。每个 release 提供两个文件：
-
-- `spark-redis-connector_2.12-<version>-all.jar` — 包含 shaded 运行时依赖（**推荐**用于 Spark `--jars`）
-- `spark-redis-connector_2.12-<version>.jar` — 仅包含 connector classes
-
-将 `<version>` 替换为 release 版本号（例如 `0.1.3`），将 `v<version>` 替换为 git tag（例如 `v0.1.3`）：
+[PySpark 示例](examples/redis.py) · [性能与兼容性测试](docs/performance.md) · [更新日志](CHANGELOG.md) · [发布流程](docs/release.md)
 
 ```bash
-curl -L -o spark-redis-connector_2.12-<version>-all.jar \
-  https://github.com/llphxd/spark-redis-connector/releases/download/v<version>/spark-redis-connector_2.12-<version>-all.jar
+spark-submit --master 'local[2]' --jars spark3/target/*-all.jar examples/redis.py
 ```
-
-推荐使用 `all` jar，因为它已经包含 Jedis 和其他运行时依赖。
 
 ### Spark SQL CLI
 
@@ -197,12 +184,16 @@ users.write
 | `list.write.command` | 写 | 否 | list 写入命令：`lpush` 或 `rpush` | `rpush` |
 | `scan.count` | 读、Overwrite | 否 | Redis `SCAN COUNT` hint | `1000` |
 | `keys.per.partition` | 读、Overwrite | 否 | 每个 Spark 输入分区或删除批次的最大 key 数 | `1000` |
+| `read.collection.page.size` | 读 | 否 | List、ZSet 范围大小，Hash 明细和 Set 的 SCAN COUNT 提示 | `1000` |
+| `read.pipeline.size` | 读 | 否 | String 和宽表 Hash 每批请求的 key 数。值较大时可调小以降低内存占用。 | `100` |
 | `write.pipeline.size` | 写 | 否 | 每处理一行后检查待发送命令数，达到该阈值时发送批次 | `1000` |
 | `ttl` | 写 | 否 | 过期时间，单位秒。为 `0` 时，string 写入清除已有 TTL，集合类型写入保留已有 TTL | `0` |
 
-`ttl` 为正数时，string 使用 `SETEX` 写入。hash、set、list 和 zset 在每个写入任务中为每个 key 排入一次 `EXPIRE`。
+`ttl` 为正数时，string 使用 `SETEX` 写入。hash、set、list 和 zset 在每个 Pipeline 批次中为每个 key 排入一次 `EXPIRE`，后续批次写入同一 key 会刷新 TTL。
 
 读取和 Overwrite 写入需要配置 `keys` 或 `keys.pattern`。两者同时配置时，连接器使用显式的 `keys` 列表。
+
+批次大小和 `scan.count` 必须为正数，`ttl` 不能为负。标量支持 STRING、整数、浮点数、BOOLEAN 和 DECIMAL。写入必需列不能为 NULL。宽表 Hash 至少需要一个非 key 列，忽略 NULL 字段，全部字段为 NULL 的行不写入也不设置 TTL。Overwrite 仍会先删除匹配的 key，行级错误不会回滚删除操作。
 
 ## 构建
 
@@ -212,13 +203,19 @@ users.write
 mvn test
 ```
 
+使用独立的本地 Redis 运行集成测试（JDK 17），测试 key 使用随机前缀并在 120 秒后过期。
+
+```bash
+REDIS_TEST_PORT=6379 SPARK_LOCAL_IP=127.0.0.1 JAVA_TOOL_OPTIONS="--add-opens=java.base/sun.nio.ch=ALL-UNNAMED" mvn test
+```
+
 构建 connector jar：
 
 ```bash
 mvn package
 ```
 
-构建后会生成两个 jar（版本号来自 `pom.xml`）：
+默认在 `spark3/target/` 下生成两个 jar（版本号来自 `pom.xml`）：
 
 - `spark-redis-connector_2.12-<version>.jar`：仅包含 connector classes。
 - `spark-redis-connector_2.12-<version>-all.jar`：包含 connector 和 Jedis 等运行时依赖。
@@ -227,12 +224,16 @@ mvn package
 
 ```bash
 spark-shell \
-  --jars target/spark-redis-connector_2.12-<version>-all.jar
+  --jars spark3/target/spark-redis-connector_2.12-<version>-all.jar
 ```
 
 ## 设计说明
 
-连接器支持 standalone Redis。使用 `keys.pattern` 时，Driver 通过 Redis `SCAN` 收集匹配的 key 并去重，再规划读取分区或执行 Overwrite 删除。`keys.per.partition` 限制每个读取分区或删除批次的 key 数量。Driver 发现 key 所需的内存仍会随匹配的不同 key 总数增长。
+字符串 key 的 `=` 和 `IN` 过滤可直接定位物理 key，适用于显式 `keys`、精确模式、`*` 或 `user:*` 这样的字面前缀模式。复杂 glob、数字 key 和表达式保留 Spark 过滤。查询仍遵守前缀和键范围。
+
+Hash 明细和 Set 分别使用 `HSCAN`、`SSCAN`，请更新 Redis ACL。两者在单个 key 内去重，仍需要保存字段名或成员。List 和 ZSet 分页读取，List array 模式需完整构造一行。分页不提供快照，并发修改可能导致遗漏或重复。
+
+连接器支持 standalone Redis。需要扫描 `keys.pattern` 时，Driver 通过 Redis `SCAN` 收集匹配的 key 并去重，再规划读取分区或执行 Overwrite 删除。`keys.per.partition` 限制每个读取分区或删除批次的 key 数量。Driver 发现 key 所需的内存仍会随匹配的不同 key 总数增长。
 
 读取支持 Spark 列裁剪。宽表 hash 读取使用 `HMGET` 获取选中的 hash 字段。
 
@@ -245,7 +246,6 @@ Driver 使用 Jedis 连接池执行模式扫描和 Overwrite 删除，读取任�
 后续重要工程方向：
 
 - 增加 Redis Cluster slot-aware partitioning。
-- 在 Redis 命令可以支持的范围内增加 projection 和 filter pushdown。
-- 增加 standalone、ACL、TLS、cluster 的 Testcontainers 集成测试。
+- 增加 ACL、TLS、cluster 的 Testcontainers 集成测试。
 - 决定 Redis Streams 先支持 batch-only，还是放在单独模块中支持 structured streaming。
 

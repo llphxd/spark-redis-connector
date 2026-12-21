@@ -6,6 +6,15 @@ import org.apache.spark.sql.util.CaseInsensitiveStringMap
 import org.scalatest.funsuite.AnyFunSuite
 
 class RedisOptionsSuite extends AnyFunSuite {
+  test("reject empty key lists and invalid batch sizes or TTL") {
+    for ((name, value) <- Seq("keys" -> ", ", "ttl" -> "-1", "read.pipeline.size" -> "0",
+        "write.pipeline.size" -> "0", "scan.count" -> "0", "keys.per.partition" -> "-1")) {
+      intercept[IllegalArgumentException] {
+        RedisOptions.from(new CaseInsensitiveStringMap(util.Collections.singletonMap(name, value)))
+      }
+    }
+  }
+
   test("parses defaults") {
     val options = RedisOptions.from(new CaseInsensitiveStringMap(new util.HashMap[String, String]()))
 

@@ -10,7 +10,7 @@ Use `type='zset'` to read and write Redis sorted sets.
 | `member` | `STRING` | Sorted set member |
 | `score` | `DOUBLE` | Sorted set score |
 
-The read command is `ZRANGE key 0 -1 WITHSCORES`. The write command is `ZADD key score member`.
+The read command is paged `ZRANGE key start stop WITHSCORES`. The write command is `ZADD key score member`.
 
 ## SQL Read
 

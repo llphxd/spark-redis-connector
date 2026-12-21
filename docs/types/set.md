@@ -9,7 +9,7 @@ Use `type='set'` to read and write Redis sets.
 | `key` | `STRING` | Redis key |
 | `value` | `STRING` | Set member |
 
-The read command is `SMEMBERS`. The write command is `SADD key value`.
+The read command is `SSCAN` with per-key member deduplication. The write command is `SADD key value`.
 
 ## SQL Read
 

@@ -29,6 +29,8 @@ final case class RedisOptions(
     listWriteCommand: RedisListWriteCommand,
     scanCount: Int,
     keysPerPartition: Int,
+    collectionPageSize: Int,
+    readPipelineSize: Int,
     writePipelineSize: Int,
     ttlSeconds: Int) extends Serializable
 
@@ -61,6 +63,8 @@ object RedisOptions {
   val ListWriteCommand = "list.write.command"
   val ScanCount = "scan.count"
   val KeysPerPartition = "keys.per.partition"
+  val CollectionPageSize = "read.collection.page.size"
+  val ReadPipelineSize = "read.pipeline.size"
   val WritePipelineSize = "write.pipeline.size"
   val Ttl = "ttl"
 
@@ -70,7 +74,7 @@ object RedisOptions {
     def int(name: String, default: Int): Int = opt(name).map(_.toInt).getOrElse(default)
     def bool(name: String, default: Boolean): Boolean = opt(name).map(_.toBoolean).getOrElse(default)
 
-    RedisOptions(
+    val parsed = RedisOptions(
       host = str(Host, "localhost"),
       port = int(Port, 6379),
       user = opt(User),
@@ -86,7 +90,7 @@ object RedisOptions {
       sslTruststoreType = str(SslTruststoreType, "JKS"),
       dataType = RedisDataType.parse(str(Type, RedisDataType.Hash.name)),
       keysPattern = opt(KeysPattern),
-      keys = opt(Keys).map(_.split(",").iterator.map(_.trim).filter(_.nonEmpty).toSeq),
+      keys = Option(options.get(Keys)).map(_.split(",").iterator.map(_.trim).filter(_.nonEmpty).toVector),
       keyColumn = str(KeyColumn, "key"),
       keyPrefix = str(KeyPrefix, ""),
       valueColumn = str(ValueColumn, "value"),
@@ -97,8 +101,18 @@ object RedisOptions {
       listWriteCommand = RedisListWriteCommand.parse(str(ListWriteCommand, RedisListWriteCommand.RPush.name)),
       scanCount = int(ScanCount, 1000),
       keysPerPartition = int(KeysPerPartition, 1000),
+      collectionPageSize = int(CollectionPageSize, 1000),
+      readPipelineSize = int(ReadPipelineSize, 100),
       writePipelineSize = int(WritePipelineSize, 1000),
       ttlSeconds = int(Ttl, 0)
     )
+    require(parsed.keys.forall(_.nonEmpty), "keys cannot be empty")
+    require(parsed.ttlSeconds >= 0, "ttl must be non-negative")
+    require(parsed.scanCount > 0, "scan.count must be positive")
+    require(parsed.keysPerPartition > 0, "keys.per.partition must be positive")
+    require(parsed.collectionPageSize > 0, "read.collection.page.size must be positive")
+    require(parsed.readPipelineSize > 0, "read.pipeline.size must be positive")
+    require(parsed.writePipelineSize > 0, "write.pipeline.size must be positive")
+    parsed
   }
 }

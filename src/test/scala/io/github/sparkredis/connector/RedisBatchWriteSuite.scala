@@ -10,6 +10,15 @@ import org.scalatest.funsuite.AnyFunSuite
 class RedisBatchWriteSuite extends AnyFunSuite {
   private val writeInfo: PhysicalWriteInfo = () => 1
 
+  test("overwrite rejects empty or unsupported wide hash layouts before deletion") {
+    val keyOnly = new StructType().add("key", StringType)
+    for (schema <- Seq(keyOnly, keyOnly.add("payload", org.apache.spark.sql.types.BinaryType))) {
+      val write = new RedisBatchWrite(schema, optionsFor("hash"), truncateRequested = true)
+      val error = intercept[IllegalArgumentException](write.createBatchWriterFactory(writeInfo))
+      assert(!error.getMessage.contains("keys.pattern"))
+    }
+  }
+
   test("overwrite validates required columns before discovering keys to delete") {
     val options = optionsFor("zset").copy(keyColumn = "id", memberColumn = "name", scoreColumn = "points")
     val schema = new StructType().add("id", StringType)

@@ -21,35 +21,22 @@ Redis Streams are intentionally left for a separate design because batch stream 
 
 ## Compatibility
 
-| Component | Supported version |
-| --- | --- |
-| Spark | `3.3.x`, `3.4.x`, `3.5.x` |
-| Scala binary version | `2.12` |
-| Java bytecode target | `8` |
-| Redis client | Jedis `5.1.5` |
-| Artifact | `spark-redis-connector_2.12` |
+| Spark | Scala | Maven | JAR |
+| --- | --- | --- | --- |
+| 3.3.4, 3.4.4, 3.5.1, 3.5.8 | 2.12 | `mvn package` | `spark-redis-connector_2.12-<version>-all.jar` |
+| 4.0.0, 4.1.0, 4.1.4, 4.2.1 | 2.13 | `mvn -Pspark4 package` | `spark-redis-connector_2.13-<version>-all.jar` |
 
-Use a Java version supported by your Spark distribution. This project's CI runs on Java 17.
-
-Spark `3.2.x` and earlier, and Spark `4.x` and later, are not declared as supported by this release. They may work, but you should validate them with your own Spark and Redis runtime tests.
+Build with JDK 17. The connector uses Jedis 5.1.5. CI builds once against Spark 3.3.4 and once against 4.0.0, then runs each unchanged JAR on the listed runtimes. Scala 2.12 and 2.13 require different JARs.
 
 ## Quick Start
 
-This README describes the `main` branch, which can include unreleased changes. For a release JAR, read the README at its matching [Git tag](https://github.com/llphxd/spark-redis-connector/tags).
+Choose the matching `-all.jar` from [GitHub Releases](https://github.com/llphxd/spark-redis-connector/releases), or run `mvn -Pspark3,spark4 package` and check `spark3/target/` and `spark4/target/`. The examples use Spark 3. Substitute your version for `<version>` and use `_2.13` for Spark 4. For earlier releases, consult the README at the corresponding tag.
 
-Download a release jar from [GitHub Releases](https://github.com/llphxd/spark-redis-connector/releases). Each release provides two artifacts:
-
-- `spark-redis-connector_2.12-<version>-all.jar` — connector plus shaded runtime dependencies (**recommended** for Spark `--jars`)
-- `spark-redis-connector_2.12-<version>.jar` — connector classes only
-
-Replace `<version>` with the release version (for example `0.1.3`) and `v<version>` with the git tag (for example `v0.1.3`):
+[PySpark example](examples/redis.py) · [Benchmarks and compatibility](docs/performance.md) · [Changelog](CHANGELOG.md) · [Release guide](docs/release.md)
 
 ```bash
-curl -L -o spark-redis-connector_2.12-<version>-all.jar \
-  https://github.com/llphxd/spark-redis-connector/releases/download/v<version>/spark-redis-connector_2.12-<version>-all.jar
+spark-submit --master 'local[2]' --jars spark3/target/*-all.jar examples/redis.py
 ```
-
-Use the `all` jar when you want a single jar that already includes Jedis and other runtime dependencies.
 
 ### Spark SQL CLI
 
@@ -194,12 +181,16 @@ Spark can infer a default schema for each Redis data type when you do not declar
 | `list.write.command` | Write | No | List write command: `lpush` or `rpush`. Example: `list.write.command='lpush'` | `rpush` |
 | `scan.count` | Read, Overwrite | No | Redis `SCAN COUNT` hint used during key discovery. Example: `scan.count='5000'` | `1000` |
 | `keys.per.partition` | Read, Overwrite | No | Maximum discovered keys assigned to each Spark input partition or delete batch. Example: `keys.per.partition='2000'` | `1000` |
+| `read.collection.page.size` | Read | No | List and ZSet range size, HSCAN and SSCAN count hint | `1000` |
+| `read.pipeline.size` | Read | No | Keys per pipeline for strings and wide hashes. Reduce for large values. | `100` |
 | `write.pipeline.size` | Write | No | Queued Redis command count that triggers a flush after processing a row. Example `write.pipeline.size='1000'`. | `1000` |
 | `ttl` | Write | No | Expiration in seconds. With `0`, string writes clear the existing TTL and collection writes keep it. | `0` |
 
-For a positive `ttl`, string writes use `SETEX`. Hash, set, list, and sorted set writes queue `EXPIRE` once per key per write task.
+For a positive `ttl`, string writes use `SETEX`. Hash, set, list, and sorted set writes queue `EXPIRE` once per key per pipeline. Later batches refresh the TTL.
 
 Reads and overwrite writes require `keys` or `keys.pattern`. When both are supplied, the connector uses the explicit `keys` list.
+
+Batch sizes and `scan.count` must be positive and `ttl` must be nonnegative. Scalar types include strings, integers, floating-point numbers, booleans and decimals. Required write columns cannot contain NULL. Wide hashes require at least one non-key column. NULL fields are skipped. An all-NULL payload writes nothing and sets no TTL. Overwrite still deletes matching keys first and cannot roll back on row errors.
 
 ## Build
 
@@ -209,13 +200,19 @@ You do not need to build from source if you use the release jar from GitHub Rele
 mvn test
 ```
 
+Run integration tests against a dedicated local Redis instance with JDK 17. Test keys use a random prefix and expire after 120 seconds.
+
+```bash
+REDIS_TEST_PORT=6379 SPARK_LOCAL_IP=127.0.0.1 JAVA_TOOL_OPTIONS="--add-opens=java.base/sun.nio.ch=ALL-UNNAMED" mvn test
+```
+
 Build the connector jars:
 
 ```bash
 mvn package
 ```
 
-This creates two jars under `target/` (the version comes from `pom.xml`):
+This creates two jars under `spark3/target/` (the version comes from `pom.xml`):
 
 - `spark-redis-connector_2.12-<version>.jar`: connector classes only.
 - `spark-redis-connector_2.12-<version>-all.jar`: connector plus runtime dependencies such as Jedis.
@@ -224,12 +221,16 @@ For local Spark SQL testing, use the `all` jar:
 
 ```bash
 spark-shell \
-  --jars target/spark-redis-connector_2.12-<version>-all.jar
+  --jars spark3/target/spark-redis-connector_2.12-<version>-all.jar
 ```
 
 ## Design Notes
 
-The connector supports standalone Redis. When using `keys.pattern`, the driver collects and deduplicates the matching keys from Redis `SCAN` before planning input partitions or deleting keys for overwrite. `keys.per.partition` bounds the number of keys in each input partition or deletion batch. Driver memory for key discovery still grows with the total number of distinct keys matched.
+String key equality and `IN` can bypass SCAN for explicit keys, exact patterns, `*` and literal prefixes such as `user:*`. Complex glob patterns, numeric keys and computed expressions retain Spark filtering. Key scope and prefix stripping still apply.
+
+Hash field rows and sets now use `HSCAN` and `SSCAN`. Update ACLs accordingly. Deduplication retains field names or members per key. Lists and sorted sets use ranges. List array mode materializes the entire row. Pagination offers no snapshot, so concurrent updates may duplicate or omit elements.
+
+The connector supports standalone Redis. When a pattern requires scanning, the driver collects and deduplicates the matching keys from Redis `SCAN` before planning input partitions or deleting keys for overwrite. `keys.per.partition` bounds the number of keys in each input partition or deletion batch. Driver memory for key discovery still grows with the total number of distinct keys matched.
 
 The scan path supports Spark column pruning. Wide-hash reads use `HMGET` for the selected hash fields.
 
@@ -242,6 +243,5 @@ Each write task buffers commands locally and sends them in a Redis pipeline when
 The next important engineering steps are:
 
 - Add Redis Cluster slot-aware partitioning.
-- Add projection and filter pushdown where Redis commands can honor them.
-- Add Testcontainers integration tests for standalone, ACL, TLS, and cluster.
+- Add Testcontainers integration tests for ACL, TLS, and cluster.
 - Decide whether Redis Streams should be batch-only first or include structured streaming in a separate module.

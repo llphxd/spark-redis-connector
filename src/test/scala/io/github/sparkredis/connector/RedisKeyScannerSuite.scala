@@ -11,7 +11,7 @@ class RedisKeyScannerSuite extends AnyFunSuite {
     val socket = new RedisTestSocket(firstPage + emptyPage + finalPage)
     val jedis = new Jedis(() => socket)
     try {
-      assert(RedisKeyScanner.scanKeys(jedis, "*", 2) == Seq("a", "b"))
+      assert(RedisKeyScanner.scanKeys(jedis, "*", 2).toVector.sorted == Seq("a", "b"))
     } finally jedis.close()
   }
 }
