@@ -79,6 +79,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/releases
       - uses: actions/download-artifact@v4
         with:
           name: connectors
@@ -88,6 +92,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          test -s "../docs/releases/$GITHUB_REF_NAME.md"
           sha256sum -c SHA256SUMS
           for binary in 2.12 2.13; do
             base="spark-redis-connector_${binary}-${GITHUB_REF_NAME#v}"
