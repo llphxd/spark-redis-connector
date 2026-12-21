@@ -195,6 +195,20 @@ users.write
 
 批次大小和 `scan.count` 必须为正数，`ttl` 不能为负。标量支持 STRING、整数、浮点数、BOOLEAN 和 DECIMAL。写入必需列不能为 NULL。宽表 Hash 至少需要一个非 key 列，忽略 NULL 字段，全部字段为 NULL 的行不写入也不设置 TTL。Overwrite 仍会先删除匹配的 key，行级错误不会回滚删除操作。
 
+## OpenLineage
+
+使用 [OpenLineage Spark Agent](https://openlineage.io/docs/integrations/spark/extending/) 时，连接器通过 Spark DataSource V2 的 `Table.properties()` 提供下列数据集标识。Agent 由 Spark 作业单独配置，连接器不依赖 Agent，也不自行发送事件。
+
+| 属性 | 示例 |
+| --- | --- |
+| `openlineage.dataset.namespace` | `redis://cache:6379/3` |
+| `openlineage.dataset.name` | `orders:*` |
+
+在同一实例的数据库 3 中，用 `key.prefix=orders:` 追加写入和用 `keys.pattern=orders:*` 读取会得到同一标识。默认数据库为 0。
+
+- 未配置 `keys` 时优先使用 `keys.pattern`。否则或缺少模式时，使用非空 `key.prefix` 加 `*`。两者都不可用时省略这两个属性。
+- 标识描述表配置，查询过滤条件不会改变它。请确保模式与写入范围一致。连接器不会将显式键列表或密码放入这两个属性，但主机、模式和前缀会出现在元数据中，请避免在其中使用敏感信息。
+
 ## 构建
 
 如果使用 GitHub Releases 中的 release jar，不需要从源码构建。

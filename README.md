@@ -192,6 +192,20 @@ Reads and overwrite writes require `keys` or `keys.pattern`. When both are suppl
 
 Batch sizes and `scan.count` must be positive and `ttl` must be nonnegative. Scalar types include strings, integers, floating-point numbers, booleans and decimals. Required write columns cannot contain NULL. Wide hashes require at least one non-key column. NULL fields are skipped. An all-NULL payload writes nothing and sets no TTL. Overwrite still deletes matching keys first and cannot roll back on row errors.
 
+## OpenLineage
+
+Configure the [OpenLineage Spark agent](https://openlineage.io/docs/integrations/spark/extending/) separately to collect lineage. The connector exposes two DataSource V2 table properties without bundling the agent or sending events itself.
+
+| Property | Example |
+| --- | --- |
+| `openlineage.dataset.namespace` | `redis://cache:6379/3` |
+| `openlineage.dataset.name` | `orders:*` |
+
+On database 3 of the same instance, an append with `key.prefix=orders:` and a read with `keys.pattern=orders:*` identify the same dataset. The default database is 0.
+
+- Use `keys.pattern` unless explicit `keys` take precedence. Otherwise fall back to a nonempty `key.prefix` followed by `*`. Without either source of a name, both properties are omitted.
+- The identifier describes the table configuration, independent of query filters. Match the pattern to the write scope. Explicit key lists and credentials are excluded from these properties. Hosts, patterns and prefixes are visible in metadata, so avoid sensitive values there.
+
 ## Build
 
 You do not need to build from source if you use the release jar from GitHub Releases.
