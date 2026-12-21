@@ -21,28 +21,38 @@ Redis Streams 会单独设计，因为批读取 Streams 和 Structured Streaming
 
 ## 兼容性
 
-| Spark | Scala | Maven | JAR |
+| CI 验证的 Spark 版本 | Scala | Maven | JAR |
 | --- | --- | --- | --- |
-| 3.3.4, 3.4.4, 3.5.1, 3.5.8 | 2.12 | `mvn package` | `spark-redis-connector_2.12-<version>-all.jar` |
-| 4.0.0, 4.1.0, 4.1.4, 4.2.1 | 2.13 | `mvn -Pspark4 package` | `spark-redis-connector_2.13-<version>-all.jar` |
+| 3.3.4, 3.4.4, 3.5.1, 3.5.8 | 2.12 | `mvn package` | `spark-redis-connector-spark3_2.12-<version>-all.jar` |
+| 4.0.0, 4.1.0, 4.1.4, 4.2.1, 4.3.0 | 2.13 | `mvn -Pspark4 package` | `spark-redis-connector-spark4_2.13-<version>-all.jar` |
 
 使用 JDK 17 和 Jedis 5.1.5。CI 只用 Spark 3.3.4、4.0.0 各编译一次，再将对应的同一个 JAR 交给表中各版本运行。Scala 2.12 和 2.13 的 JAR 不能混用。
 
+请使用所选 Spark 发行版支持的 Java 版本。上表列出 CI 覆盖的具体版本。未列出的 Spark 版本也可能正常运行，建议使用与 Scala 二进制版本匹配的 JAR，在自己的 Spark 和 Redis 环境中验证读写兼容性。
+
 ## 快速开始
 
-从 [GitHub Releases](https://github.com/llphxd/spark-redis-connector/releases) 选择匹配 Scala 版本的 `-all.jar`，或运行 `mvn -Pspark3,spark4 package`，输出位于 `spark3/target/` 和 `spark4/target/`。示例使用 Spark 3，请将 `<version>` 换成版本号，Spark 4 用户改用 `_2.13`。历史版本的功能请以对应标签的 README 为准。
+从 [GitHub Releases](https://github.com/llphxd/spark-redis-connector/releases) 选择匹配 Scala 版本的 `-all.jar`，或运行 `mvn -Pspark3,spark4 package`，输出位于 `spark3/target/` 和 `spark4/target/`。示例使用 Spark 3，请将 `<version>` 换成版本号，Spark 4 用户请将 `spark3_2.12` 替换为 `spark4_2.13`。
+
+从 `v0.2.2` 起，JAR 文件名和 Maven artifactId 均包含 Spark 大版本。下载 `v0.2.0` 或 `v0.2.1` 时，Spark 3 请选择 `spark-redis-connector_2.12-<version>-all.jar`，Spark 4 请选择 `spark-redis-connector_2.13-<version>-all.jar`。
 
 [PySpark 示例](examples/redis.py) · [性能与兼容性测试](docs/performance.md) · [更新日志](CHANGELOG.md) · [发布流程](docs/release.md)
 
 ```bash
-spark-submit --master 'local[2]' --jars spark3/target/*-all.jar examples/redis.py
+spark-submit --master 'local[2]' --jars spark3/target/spark-redis-connector-spark3_2.12-0.2.2-all.jar examples/redis.py
+```
+
+Spark 4.3.0 的 PySpark 示例
+
+```bash
+spark-submit --master 'local[2]' --jars spark4/target/spark-redis-connector-spark4_2.13-0.2.2-all.jar examples/redis.py
 ```
 
 ### Spark SQL CLI
 
 ```bash
 spark-sql \
-  --jars spark-redis-connector_2.12-<version>-all.jar
+  --jars spark-redis-connector-spark3_2.12-<version>-all.jar
 ```
 
 然后执行：
@@ -71,7 +81,7 @@ SELECT * FROM redis_users;
 
 ```bash
 spark-shell \
-  --jars spark-redis-connector_2.12-<version>-all.jar
+  --jars spark-redis-connector-spark3_2.12-<version>-all.jar
 ```
 
 ```scala
@@ -231,14 +241,14 @@ mvn package
 
 默认在 `spark3/target/` 下生成两个 jar（版本号来自 `pom.xml`）：
 
-- `spark-redis-connector_2.12-<version>.jar`：仅包含 connector classes。
-- `spark-redis-connector_2.12-<version>-all.jar`：包含 connector 和 Jedis 等运行时依赖。
+- `spark-redis-connector-spark3_2.12-<version>.jar`：仅包含 connector classes。
+- `spark-redis-connector-spark3_2.12-<version>-all.jar`：包含 connector 和 Jedis 等运行时依赖。
 
 本地 Spark SQL 测试推荐使用 `all` jar：
 
 ```bash
 spark-shell \
-  --jars spark3/target/spark-redis-connector_2.12-<version>-all.jar
+  --jars spark3/target/spark-redis-connector-spark3_2.12-<version>-all.jar
 ```
 
 ## 设计说明

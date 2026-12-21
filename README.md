@@ -21,28 +21,38 @@ Redis Streams are intentionally left for a separate design because batch stream 
 
 ## Compatibility
 
-| Spark | Scala | Maven | JAR |
+| Spark versions tested in CI | Scala | Maven | JAR |
 | --- | --- | --- | --- |
-| 3.3.4, 3.4.4, 3.5.1, 3.5.8 | 2.12 | `mvn package` | `spark-redis-connector_2.12-<version>-all.jar` |
-| 4.0.0, 4.1.0, 4.1.4, 4.2.1 | 2.13 | `mvn -Pspark4 package` | `spark-redis-connector_2.13-<version>-all.jar` |
+| 3.3.4, 3.4.4, 3.5.1, 3.5.8 | 2.12 | `mvn package` | `spark-redis-connector-spark3_2.12-<version>-all.jar` |
+| 4.0.0, 4.1.0, 4.1.4, 4.2.1, 4.3.0 | 2.13 | `mvn -Pspark4 package` | `spark-redis-connector-spark4_2.13-<version>-all.jar` |
 
 Build with JDK 17. The connector uses Jedis 5.1.5. CI builds once against Spark 3.3.4 and once against 4.0.0, then runs each unchanged JAR on the listed runtimes. Scala 2.12 and 2.13 require different JARs.
 
+Use a Java version supported by your Spark distribution. The table lists the exact versions covered by CI. Other Spark versions may also work. Choose a JAR matching your Scala binary version and verify reads and writes in your own Spark and Redis environment.
+
 ## Quick Start
 
-Choose the matching `-all.jar` from [GitHub Releases](https://github.com/llphxd/spark-redis-connector/releases), or run `mvn -Pspark3,spark4 package` and check `spark3/target/` and `spark4/target/`. The examples use Spark 3. Substitute your version for `<version>` and use `_2.13` for Spark 4. For earlier releases, consult the README at the corresponding tag.
+Choose the matching `-all.jar` from [GitHub Releases](https://github.com/llphxd/spark-redis-connector/releases), or run `mvn -Pspark3,spark4 package` and check `spark3/target/` and `spark4/target/`. The examples use Spark 3. Substitute your version for `<version>`. For Spark 4, replace `spark3_2.12` with `spark4_2.13`.
+
+Starting with `v0.2.2`, JAR filenames and Maven artifact IDs include the Spark major version. For `v0.2.0` and `v0.2.1`, use `spark-redis-connector_2.12-<version>-all.jar` for Spark 3 or `spark-redis-connector_2.13-<version>-all.jar` for Spark 4.
 
 [PySpark example](examples/redis.py) · [Benchmarks and compatibility](docs/performance.md) · [Changelog](CHANGELOG.md) · [Release guide](docs/release.md)
 
 ```bash
-spark-submit --master 'local[2]' --jars spark3/target/*-all.jar examples/redis.py
+spark-submit --master 'local[2]' --jars spark3/target/spark-redis-connector-spark3_2.12-0.2.2-all.jar examples/redis.py
+```
+
+PySpark on Spark 4.3.0
+
+```bash
+spark-submit --master 'local[2]' --jars spark4/target/spark-redis-connector-spark4_2.13-0.2.2-all.jar examples/redis.py
 ```
 
 ### Spark SQL CLI
 
 ```bash
 spark-sql \
-  --jars spark-redis-connector_2.12-<version>-all.jar
+  --jars spark-redis-connector-spark3_2.12-<version>-all.jar
 ```
 
 Then run:
@@ -69,7 +79,7 @@ SELECT * FROM redis_users;
 
 ```bash
 spark-shell \
-  --jars spark-redis-connector_2.12-<version>-all.jar
+  --jars spark-redis-connector-spark3_2.12-<version>-all.jar
 ```
 
 ```scala
@@ -228,14 +238,14 @@ mvn package
 
 This creates two jars under `spark3/target/` (the version comes from `pom.xml`):
 
-- `spark-redis-connector_2.12-<version>.jar`: connector classes only.
-- `spark-redis-connector_2.12-<version>-all.jar`: connector plus runtime dependencies such as Jedis.
+- `spark-redis-connector-spark3_2.12-<version>.jar`: connector classes only.
+- `spark-redis-connector-spark3_2.12-<version>-all.jar`: connector plus runtime dependencies such as Jedis.
 
 For local Spark SQL testing, use the `all` jar:
 
 ```bash
 spark-shell \
-  --jars spark3/target/spark-redis-connector_2.12-<version>-all.jar
+  --jars spark3/target/spark-redis-connector-spark3_2.12-<version>-all.jar
 ```
 
 ## Design Notes
