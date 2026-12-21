@@ -16,6 +16,20 @@ class RedisTable(tableSchema: StructType, options: RedisOptions)
 
   override def schema(): StructType = tableSchema
 
+  override def properties(): util.Map[String, String] = {
+    // Explicit keys take precedence over MATCH and must never become dataset names.
+    val pattern = options.keysPattern.filter(_ => options.keys.isEmpty)
+    val prefix = Option(options.keyPrefix).filter(_.nonEmpty).map(_ + "*")
+    val properties = new util.HashMap[String, String]()
+    pattern.orElse(prefix).foreach { name =>
+      val host = options.host
+      val authority = if (host.contains(":") && !host.startsWith("[")) s"[$host]" else host
+      properties.put("openlineage.dataset.namespace", s"redis://$authority:${options.port}/${options.database}")
+      properties.put("openlineage.dataset.name", name)
+    }
+    properties
+  }
+
   override def capabilities(): util.Set[TableCapability] = {
     val caps = new util.HashSet[TableCapability]()
     caps.add(TableCapability.BATCH_READ)

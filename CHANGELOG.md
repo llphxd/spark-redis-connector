@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.1](docs/releases/v0.2.1.md)
+
+- Expose Redis dataset identifiers through Spark DataSource V2 for OpenLineage [#25](https://github.com/llphxd/spark-redis-connector/issues/25). No new runtime dependency is required.
+
 ## [0.2.0](docs/releases/v0.2.0.md)
 
 - Build Scala 2.12 and 2.13 artifacts from the same sources. The proposed Central group is `io.github.llphxd`. Existing package names and the `redis` provider name stay unchanged.
