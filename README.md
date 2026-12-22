@@ -39,13 +39,13 @@ Starting with `v0.2.2`, JAR filenames and Maven artifact IDs include the Spark m
 [PySpark example](examples/redis.py) · [Benchmarks and compatibility](docs/performance.md) · [Changelog](CHANGELOG.md) · [Release guide](docs/release.md)
 
 ```bash
-spark-submit --master 'local[2]' --jars spark3/target/spark-redis-connector-spark3_2.12-0.2.2-all.jar examples/redis.py
+spark-submit --master 'local[2]' --jars spark3/target/spark-redis-connector-spark3_2.12-0.2.3-all.jar examples/redis.py
 ```
 
 PySpark on Spark 4.3.0
 
 ```bash
-spark-submit --master 'local[2]' --jars spark4/target/spark-redis-connector-spark4_2.13-0.2.2-all.jar examples/redis.py
+spark-submit --master 'local[2]' --jars spark4/target/spark-redis-connector-spark4_2.13-0.2.3-all.jar examples/redis.py
 ```
 
 ### Spark SQL CLI
@@ -143,6 +143,8 @@ The connector reports Redis command errors to Spark. If a write task aborts, it 
 
 Overwrite is supported as truncate-style overwrite when `keys` or `keys.pattern` identifies the target keyspace.
 
+> **Avoid overwriting the Redis keys you are reading.** Spark may read the input after deletion, so even a successful job can lose data. For overlapping key ranges, first write the input to independent storage, then read that copy for the overwrite.
+
 The connector checks that the input schema contains the required columns before deleting keys. Deletion uses the supplied key list or pattern directly, across Redis types and prefixes. If the write fails after deletion, the target can be empty or contain only part of the new data.
 
 ## Type Documentation
@@ -196,11 +198,13 @@ Spark can infer a default schema for each Redis data type when you do not declar
 | `write.pipeline.size` | Write | No | Queued Redis command count that triggers a flush after processing a row. Example `write.pipeline.size='1000'`. | `1000` |
 | `ttl` | Write | No | Expiration in seconds. With `0`, string writes clear the existing TTL and collection writes keep it. | `0` |
 
-For a positive `ttl`, string writes use `SETEX`. Hash, set, list, and sorted set writes queue `EXPIRE` once per key per pipeline. Later batches refresh the TTL.
+For a positive `ttl`, string writes use `SETEX`. Hash, set, list, and sorted set writes use a second pipeline to run `EXPIRE` once per successfully written key in each batch. Later batches refresh the TTL. A failure between steps can leave keys without a TTL, and concurrent replacement of a key can affect which value expires.
 
 Reads and overwrite writes require `keys` or `keys.pattern`. When both are supplied, the connector uses the explicit `keys` list.
 
 Batch sizes and `scan.count` must be positive and `ttl` must be nonnegative. Scalar types include strings, integers, floating-point numbers, booleans and decimals. Required write columns cannot contain NULL. Wide hashes require at least one non-key column. NULL fields are skipped. An all-NULL payload writes nothing and sets no TTL. Overwrite still deletes matching keys first and cannot roll back on row errors.
+
+Use distinct names for active columns. A hash schema containing `field.column` (default `field`) selects the field/value layout. If a wide hash has a business column with that name, set `field.column` to an unused name on both reads and writes.
 
 ## OpenLineage
 
@@ -252,13 +256,13 @@ spark-shell \
 
 String key equality and `IN` can bypass SCAN for explicit keys, exact patterns, `*` and literal prefixes such as `user:*`. Complex glob patterns, numeric keys and computed expressions retain Spark filtering. Key scope and prefix stripping still apply.
 
-Hash field rows and sets now use `HSCAN` and `SSCAN`. Update ACLs accordingly. Deduplication retains field names or members per key. Lists and sorted sets use ranges. List array mode materializes the entire row. Pagination offers no snapshot, so concurrent updates may duplicate or omit elements.
+Hash field rows and sets now use `HSCAN` and `SSCAN`. Update ACLs accordingly. Deduplication retains field names or members per key. Lists and sorted sets use ranges. List array mode materializes the full list only when reading `values`. Pagination offers no snapshot, so concurrent updates may duplicate or omit elements.
 
 The connector supports standalone Redis. When a pattern requires scanning, the driver collects and deduplicates the matching keys from Redis `SCAN` before planning input partitions or deleting keys for overwrite. `keys.per.partition` bounds the number of keys in each input partition or deletion batch. Driver memory for key discovery still grows with the total number of distinct keys matched.
 
 The scan path supports Spark column pruning. Wide-hash reads use `HMGET` for the selected hash fields.
 
-For string and wide-hash reads, projecting only the key or no columns uses Redis `TYPE` to skip missing keys and keys of other types. Wide-hash reads also use `TYPE` when every selected field is absent. Include `TYPE` when granting command-specific ACL permissions for these reads.
+For strings, wide hashes and lists in array mode, projecting only the key or no columns uses Redis `TYPE` to skip missing keys and keys of other types. Wide-hash reads also use `TYPE` when every selected field is absent. Include `TYPE` when granting command-specific ACL permissions for these reads.
 
 The driver uses a Jedis pool for pattern scans and overwrite deletion. Read tasks use executor-side pools. Each write task opens a dedicated Redis connection, so the number of concurrent write tasks determines how many writer connections can be open.
 

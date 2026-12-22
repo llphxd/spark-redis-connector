@@ -13,6 +13,20 @@ class RedisPartitionReaderSuite extends AnyFunSuite {
   private val wrongType = "-WRONGTYPE incompatible Redis type\r\n"
   private val keySchema = new StructType().add("key", StringType)
 
+  test("array list projections use TYPE and skip missing and wrong-type keys") {
+    val options = optionsFor("list").copy(listReadMode = RedisListReadMode.Array)
+    for (schema <- Seq(keySchema, new StructType())) {
+      val socket = new RedisTestSocket("+list\r\n+string\r\n+none\r\n")
+      val reader = new RedisPartitionReader(schema, options, false, candidates, new Jedis(() => socket))
+      try {
+        assert(reader.next())
+        assert(reader.get().numFields == schema.length)
+        assert(!reader.next())
+        assert(!socket.sent.toUpperCase(java.util.Locale.ROOT).contains("LRANGE"))
+      } finally reader.close()
+    }
+  }
+
   test("pipeline boundaries preserve order and propagate errors other than WRONGTYPE") {
     val options = optionsFor("string").copy(readPipelineSize = 2)
     val schema = RedisSchemas.defaultSchema(options)

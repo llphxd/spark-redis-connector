@@ -45,21 +45,17 @@ object RedisRowCodec {
   }
 
   private def toCatalyst(value: String, dataType: DataType): Any = {
-    if (value == null) {
-      null
-    } else {
-      dataType match {
-        case StringType => UTF8String.fromString(value)
-        case IntegerType => value.toInt
-        case LongType => value.toLong
-        case DoubleType => value.toDouble
-        case FloatType => value.toFloat
-        case BooleanType => value.toBoolean
-        case ShortType => value.toShort
-        case ByteType => value.toByte
-        case d: DecimalType => Decimal(new java.math.BigDecimal(value), d.precision, d.scale)
-        case _ => throw new IllegalArgumentException(s"Unsupported Redis column type: $dataType")
-      }
+    dataType match {
+      case StringType => UTF8String.fromString(value)
+      case IntegerType => value.toInt
+      case LongType => value.toLong
+      case DoubleType => value.toDouble
+      case FloatType => value.toFloat
+      case BooleanType => value.toBoolean
+      case ShortType => value.toShort
+      case ByteType => value.toByte
+      case d: DecimalType => Decimal(new java.math.BigDecimal(value), d.precision, d.scale)
+      case _ => throw new IllegalArgumentException(s"Unsupported Redis column type: $dataType")
     }
   }
 

@@ -6,11 +6,16 @@ on:
     branches: [main, master]
     tags: ['v*']
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
   build:
+    timeout-minutes: 25
     runs-on: ubuntu-latest
     services:
       redis:
@@ -25,7 +30,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('pom.xml', 'spark*/pom.xml', 'dev/runtime.xml') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('pom.xml', 'spark*/pom.xml', 'dev/runtime.xml', 'dev/run.sh', '.github/workflows/ci.yml') }}
           restore-keys: maven-${{ runner.os }}-
       - name: Build both Scala binaries and run integration tests
         env:
@@ -34,6 +39,8 @@ jobs:
           JAVA_TOOL_OPTIONS: '--add-opens=java.base/sun.nio.ch=ALL-UNNAMED'
         run: |
           mvn -B -Pspark3,spark4 verify
+          # Cache the plugin used by dev/run.sh once for all Spark runtimes.
+          mvn -B -q -N org.apache.maven.plugins:maven-dependency-plugin:3.8.1:help
           mkdir dist
           for shaded in spark*/target/spark-redis-connector-spark*-all.jar; do
             cp "$shaded" "${shaded%-all.jar}.jar" dist/
@@ -48,6 +55,7 @@ jobs:
           if-no-files-found: error
 
   compatibility:
+    timeout-minutes: 15
     if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
@@ -69,7 +77,7 @@ jobs:
       - uses: actions/cache/restore@v6
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('pom.xml', 'spark*/pom.xml', 'dev/runtime.xml') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('pom.xml', 'spark*/pom.xml', 'dev/runtime.xml', 'dev/run.sh', '.github/workflows/ci.yml') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: actions/download-artifact@v8
         with:
@@ -82,7 +90,19 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
           dev/run.sh "$SPARK_VERSION" dist/spark-redis-connector-spark"${SPARK_VERSION%%.*}"_*-all.jar
 
+  verify-pr:
+    if: always() && github.event_name == 'pull_request'
+    needs: [build, compatibility]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require both builds and the full Spark matrix
+        run: |
+          test "${{ needs.build.result }}" = success
+          test "${{ needs.compatibility.result }}" = success
+
   release:
+    timeout-minutes: 10
     if: startsWith(github.ref, 'refs/tags/v')
     needs: compatibility
     runs-on: ubuntu-latest

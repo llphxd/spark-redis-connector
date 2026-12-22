@@ -39,13 +39,13 @@ Redis Streams 会单独设计，因为批读取 Streams 和 Structured Streaming
 [PySpark 示例](examples/redis.py) · [性能与兼容性测试](docs/performance.md) · [更新日志](CHANGELOG.md) · [发布流程](docs/release.md)
 
 ```bash
-spark-submit --master 'local[2]' --jars spark3/target/spark-redis-connector-spark3_2.12-0.2.2-all.jar examples/redis.py
+spark-submit --master 'local[2]' --jars spark3/target/spark-redis-connector-spark3_2.12-0.2.3-all.jar examples/redis.py
 ```
 
 Spark 4.3.0 的 PySpark 示例
 
 ```bash
-spark-submit --master 'local[2]' --jars spark4/target/spark-redis-connector-spark4_2.13-0.2.2-all.jar examples/redis.py
+spark-submit --master 'local[2]' --jars spark4/target/spark-redis-connector-spark4_2.13-0.2.3-all.jar examples/redis.py
 ```
 
 ### Spark SQL CLI
@@ -146,6 +146,8 @@ users.write
 
 当 `keys` 或 `keys.pattern` 标识目标 keyspace 时，支持 truncate 风格的 overwrite。
 
+> **切勿直接覆盖输入数据所在的 Redis 键范围。** Spark 可能在删除后才读取输入，即使作业成功也可能丢失数据。范围重叠时，先将输入完整写入独立存储，再从该副本读取并覆盖。
+
 连接器会在删除 key 前检查输入 schema 是否包含必需列。删除直接使用配置的 key 列表或 pattern，可以匹配不同 Redis 类型和前缀的 key。如果在删除后写入失败，目标可能为空或只包含部分新数据。
 
 ## 类型文档
@@ -199,11 +201,13 @@ users.write
 | `write.pipeline.size` | 写 | 否 | 每处理一行后检查待发送命令数，达到该阈值时发送批次 | `1000` |
 | `ttl` | 写 | 否 | 过期时间，单位秒。为 `0` 时，string 写入清除已有 TTL，集合类型写入保留已有 TTL | `0` |
 
-`ttl` 为正数时，string 使用 `SETEX` 写入。hash、set、list 和 zset 在每个 Pipeline 批次中为每个 key 排入一次 `EXPIRE`，后续批次写入同一 key 会刷新 TTL。
+`ttl` 为正数时，string 使用 `SETEX` 写入。hash、set、list 和 zset 在每批写入后，用第二个 Pipeline 对写入成功的 key 各执行一次 `EXPIRE`。后续批次会刷新 TTL。两步之间发生故障可能导致 TTL 未设置，并发替换同名 key 也会影响结果。
 
 读取和 Overwrite 写入需要配置 `keys` 或 `keys.pattern`。两者同时配置时，连接器使用显式的 `keys` 列表。
 
 批次大小和 `scan.count` 必须为正数，`ttl` 不能为负。标量支持 STRING、整数、浮点数、BOOLEAN 和 DECIMAL。写入必需列不能为 NULL。宽表 Hash 至少需要一个非 key 列，忽略 NULL 字段，全部字段为 NULL 的行不写入也不设置 TTL。Overwrite 仍会先删除匹配的 key，行级错误不会回滚删除操作。
+
+读写使用的列名必须互不冲突。Hash 的完整表结构包含 `field.column`（默认 `field`）时使用明细模式。宽表有同名业务列时，请将读写两端的 `field.column` 改为未使用的名称。
 
 ## OpenLineage
 
@@ -255,13 +259,13 @@ spark-shell \
 
 字符串 key 的 `=` 和 `IN` 过滤可直接定位物理 key，适用于显式 `keys`、精确模式、`*` 或 `user:*` 这样的字面前缀模式。复杂 glob、数字 key 和表达式保留 Spark 过滤。查询仍遵守前缀和键范围。
 
-Hash 明细和 Set 分别使用 `HSCAN`、`SSCAN`，请更新 Redis ACL。两者在单个 key 内去重，仍需要保存字段名或成员。List 和 ZSet 分页读取，List array 模式需完整构造一行。分页不提供快照，并发修改可能导致遗漏或重复。
+Hash 明细和 Set 分别使用 `HSCAN`、`SSCAN`，请更新 Redis ACL。两者在单个 key 内去重，仍需要保存字段名或成员。List 和 ZSet 分页读取，List array 模式只在读取 `values` 时构造完整数组。分页不提供快照，并发修改可能导致遗漏或重复。
 
 连接器支持 standalone Redis。需要扫描 `keys.pattern` 时，Driver 通过 Redis `SCAN` 收集匹配的 key 并去重，再规划读取分区或执行 Overwrite 删除。`keys.per.partition` 限制每个读取分区或删除批次的 key 数量。Driver 发现 key 所需的内存仍会随匹配的不同 key 总数增长。
 
 读取支持 Spark 列裁剪。宽表 hash 读取使用 `HMGET` 获取选中的 hash 字段。
 
-读取 string 和宽表 hash 时，如果只选 key 或没有选中任何列，连接器会使用 Redis `TYPE` 跳过缺失或类型不匹配的 key。宽表 hash 在选中的字段都不存在时也会使用 `TYPE`。如果按命令配置 Redis ACL，请为这些查询授予 `TYPE` 权限。
+读取 string、宽表 hash 和 array 模式的 list 时，如果只选 key 或没有选中任何列，连接器会使用 Redis `TYPE` 跳过缺失或类型不匹配的 key。宽表 hash 在选中的字段都不存在时也会使用 `TYPE`。如果按命令配置 Redis ACL，请为这些查询授予 `TYPE` 权限。
 
 Driver 使用 Jedis 连接池执行模式扫描和 Overwrite 删除，读取任务使用 Executor 端的连接池。每个写入任务单独建立 Redis 连接，写入连接数取决于同时运行的写入任务数。
 

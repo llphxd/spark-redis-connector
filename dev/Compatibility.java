@@ -50,6 +50,11 @@ public class Compatibility {
     String second = input.columns()[1];
     if (!result.orderBy("key", second).collectAsList().equals(input.orderBy("key", second).collectAsList())
         || result.count() != input.count()) throw new AssertionError(kind);
+    if (kind.equals("list")) {
+      var arrays = reader.option("list.read.mode", "array").load();
+      if (arrays.count() != 2 || arrays.select("key").collectAsList().size() != 2 ||
+          arrays.selectExpr("sum(size(values))").first().getLong(0) != 11) throw new AssertionError("list array");
+    }
     if (scalar) {
       if (result.where("key = '1'").count() != 1 ||
           result.where("key in ('1', '2', 'missing')").count() != 2) throw new AssertionError("filters");

@@ -4,7 +4,9 @@
 
 Use `Refs #123` in pull requests and commits to reference an issue without closing it. Leave the issue open after merge and release for reporter feedback. Closure is a separate, manual maintainer decision, even if the reporter does not respond.
 
-Keep the parent version and both module parent references in sync. Add release notes in `docs/releases/v<version>.md`, review the changelog and run the compatibility checks in [performance.md](performance.md). A pushed tag such as `v0.2.2` triggers the release job.
+Keep the parent version and both module parent references in sync. Add release notes in `docs/releases/v<version>.md`, review the changelog and run the compatibility checks in [performance.md](performance.md). A pushed tag such as `v0.2.3` triggers the release job.
+
+The required `verify-pr` check passes only when both the build and the full compatibility matrix succeed. New commits cancel obsolete runs for the same PR.
 
 Every PR and push to main or master runs both builds and Redis integration tests. PRs and release tags also run the full Spark matrix with at most three jobs in parallel. The build saves the Maven cache and the matrix jobs restore it read-only. Each probe retries transient runtime dependency downloads twice, waiting 15 and 30 seconds. Compilation and test failures stop the job immediately.
 

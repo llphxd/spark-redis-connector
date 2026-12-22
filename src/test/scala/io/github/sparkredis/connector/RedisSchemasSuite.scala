@@ -7,6 +7,28 @@ import org.apache.spark.sql.util.CaseInsensitiveStringMap
 import org.scalatest.funsuite.AnyFunSuite
 
 class RedisSchemasSuite extends AnyFunSuite {
+  test("reject conflicting read roles even with a custom schema") {
+    val schema = new org.apache.spark.sql.types.StructType().add("id", StringType)
+    for (opts <- Seq(
+      options("string").copy(keyColumn = "id", valueColumn = "id"),
+      options("hash").copy(keyColumn = "field"),
+      options("list").copy(keyColumn = "index"),
+      options("list").copy(keyColumn = "values", listReadMode = RedisListReadMode.Array),
+      options("zset").copy(memberColumn = "score"))) {
+      val input = if (opts.dataType == RedisDataType.Hash) schema.add("field", StringType) else schema
+      val error = intercept[IllegalArgumentException](new RedisScanBuilder(input, opts))
+      assert(error.getMessage.contains("distinct"))
+    }
+    intercept[IllegalArgumentException](new RedisScanBuilder(schema.add("id", StringType), options("hash")))
+  }
+
+  test("wide hash reads allow a business field when the field role is renamed") {
+    val wide = new org.apache.spark.sql.types.StructType().add("key", StringType).add("field", StringType)
+    val builder = new RedisScanBuilder(wide, options("hash").copy(fieldColumn = "_field", valueColumn = "key"))
+    val factory = builder.build().toBatch.createReaderFactory().asInstanceOf[RedisPartitionReaderFactory]
+    assert(!factory.hashFieldMode)
+  }
+
   test("string schema contains key and value") {
     val schema = RedisSchemas.defaultSchema(options("string"))
 

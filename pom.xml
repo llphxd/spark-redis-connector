@@ -5,7 +5,7 @@
 
     <groupId>io.github.llphxd</groupId>
     <artifactId>spark-redis-connector-parent</artifactId>
-    <version>0.2.2</version>
+    <version>0.2.3</version>
     <packaging>pom</packaging>
 
     <name>spark-redis-connector</name>
