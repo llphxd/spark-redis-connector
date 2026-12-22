@@ -11,6 +11,32 @@ import redis.clients.jedis.Jedis
 import redis.clients.jedis.exceptions.JedisDataException
 
 class RedisDataWriterSuite extends AnyFunSuite {
+  test("expire only successful keys once in a mixed batch before reporting WRONGTYPE") {
+    val socket = new RedisTestSocket("-WRONGTYPE incompatible key\r\n:1\r\n:0\r\n:1\r\n")
+    val options = stringOptions.copy(dataType = RedisDataType.SetValue, ttlSeconds = 60)
+    val writer = new RedisDataWriter(stringSchema, options, new Jedis(() => socket))
+    try {
+      writer.write(stringRow("invalid"))
+      writer.write(stringRow("valid"))
+      writer.write(stringRow("valid"))
+      val error = intercept[JedisDataException](writer.commit())
+      assert(error.getMessage.startsWith("WRONGTYPE"))
+      val commands = socket.sent.toUpperCase(java.util.Locale.ROOT)
+      assert(commands.split("EXPIRE").length == 2)
+      assert(commands.substring(commands.indexOf("EXPIRE")).contains("\r\nVALID\r\n"))
+    } finally writer.close()
+  }
+
+  test("report errors from the expiry pipeline") {
+    val socket = new RedisTestSocket(":1\r\n-NOPERM expire denied\r\n")
+    val options = stringOptions.copy(dataType = RedisDataType.SetValue, ttlSeconds = 60)
+    val writer = new RedisDataWriter(stringSchema, options, new Jedis(() => socket))
+    try {
+      writer.write(stringRow("k"))
+      assert(intercept[JedisDataException](writer.commit()).getMessage.startsWith("NOPERM"))
+    } finally writer.close()
+  }
+
   test("null keys cannot become the literal Redis key null") {
     val socket = new RedisTestSocket("")
     withWriter(1, socket) { writer =>

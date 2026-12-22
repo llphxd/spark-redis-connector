@@ -8,6 +8,7 @@ import org.apache.commons.pool2.impl.GenericObjectPoolConfig
 import redis.clients.jedis.{DefaultJedisClientConfig, HostAndPort, Jedis, JedisClientConfig, JedisPool}
 
 import scala.collection.concurrent.TrieMap
+import scala.util.control.NonFatal
 
 object RedisConnection {
   private val pools = TrieMap.empty[RedisPoolKey, JedisPool]
@@ -22,7 +23,7 @@ object RedisConnection {
 
   def closeAll(): Unit = {
     pools.values.foreach { pool =>
-      try pool.close() catch { case _: Throwable => () }
+      try pool.close() catch { case NonFatal(_) => () }
     }
     pools.clear()
   }

@@ -3,9 +3,12 @@ package io.github.sparkredis.connector
 import org.apache.spark.sql.types._
 
 object RedisSchemas {
+  private[connector] def requireDistinct(names: Array[String]): Unit =
+    require(names.distinct.length == names.length, "Redis column names must be distinct: " + names.mkString(", "))
+
   def defaultSchema(options: RedisOptions): StructType = {
     options.dataType match {
-      case RedisDataType.StringValue =>
+      case RedisDataType.StringValue | RedisDataType.SetValue =>
         StructType(Seq(
           StructField(options.keyColumn, StringType, nullable = false),
           StructField(options.valueColumn, StringType, nullable = true)
@@ -15,12 +18,6 @@ object RedisSchemas {
         StructType(Seq(
           StructField(options.keyColumn, StringType, nullable = false),
           StructField(options.fieldColumn, StringType, nullable = false),
-          StructField(options.valueColumn, StringType, nullable = true)
-        ))
-
-      case RedisDataType.SetValue =>
-        StructType(Seq(
-          StructField(options.keyColumn, StringType, nullable = false),
           StructField(options.valueColumn, StringType, nullable = true)
         ))
 

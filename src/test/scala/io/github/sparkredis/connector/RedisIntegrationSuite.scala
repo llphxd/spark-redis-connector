@@ -7,6 +7,42 @@ import org.scalatest.funsuite.AnyFunSuite
 
 class RedisIntegrationSuite extends AnyFunSuite {
   sys.env.get("REDIS_TEST_PORT").foreach { port =>
+    test("failed collection writes preserve existing TTLs and still expire successful keys") {
+      val jedis = new redis.clients.jedis.Jedis("127.0.0.1", port.toInt)
+      val prefix = s"test:${UUID.randomUUID()}:"
+      try {
+        for (kind <- Seq("hash", "set", "list", "zset")) {
+          val opts = RedisOptions.from(new org.apache.spark.sql.util.CaseInsensitiveStringMap(
+            java.util.Collections.singletonMap("type", kind))).copy(
+              host = "127.0.0.1", port = port.toInt, keyPrefix = prefix, ttlSeconds = 60)
+          val schema = RedisSchemas.defaultSchema(opts)
+          val bad = prefix + "bad"
+          jedis.set(bad, "original")
+          if (kind == "list") jedis.expire(bad, 3600L)
+          val writer = new RedisDataWriter(schema, opts)
+          try {
+            for (key <- Seq("bad", kind)) {
+              val values = kind match {
+                case "hash" => Seq(key, "field", "value")
+                case "list" => Seq(key, "0", "value")
+                case "zset" => Seq(key, "member", "1")
+                case _ => Seq(key, "value")
+              }
+              writer.write(RedisRowCodec.row(values, schema))
+            }
+            val error = intercept[redis.clients.jedis.exceptions.JedisDataException](writer.commit())
+            assert(error.getMessage.startsWith("WRONGTYPE"))
+            assert(jedis.get(bad) == "original")
+            assert(if (kind == "list") jedis.ttl(bad) > 3500 else jedis.ttl(bad) == -1)
+            assert(jedis.ttl(prefix + kind) > 0)
+          } finally writer.close()
+        }
+      } finally {
+        jedis.del(prefix + "bad")
+        jedis.close()
+      }
+    }
+
     test("Spark SQL and DataFrame round trips against standalone Redis") {
       val spark = SparkSession.builder().master("local[2]").appName("redis-test")
         .config("spark.ui.enabled", "false").getOrCreate()

@@ -6,11 +6,16 @@ on:
     branches: [main, master]
     tags: ['v*']
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
   build:
+    timeout-minutes: 25
     runs-on: ubuntu-latest
     services:
       redis:
@@ -48,6 +53,7 @@ jobs:
           if-no-files-found: error
 
   compatibility:
+    timeout-minutes: 15
     if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
@@ -82,7 +88,19 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
           dev/run.sh "$SPARK_VERSION" dist/spark-redis-connector-spark"${SPARK_VERSION%%.*}"_*-all.jar
 
+  verify-pr:
+    if: always() && github.event_name == 'pull_request'
+    needs: [build, compatibility]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require both builds and the full Spark matrix
+        run: |
+          test "${{ needs.build.result }}" = success
+          test "${{ needs.compatibility.result }}" = success
+
   release:
+    timeout-minutes: 10
     if: startsWith(github.ref, 'refs/tags/v')
     needs: compatibility
     runs-on: ubuntu-latest

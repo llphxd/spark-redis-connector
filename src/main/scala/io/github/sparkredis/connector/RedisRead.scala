@@ -9,6 +9,12 @@ class RedisScanBuilder(schema: StructType, options: RedisOptions)
     extends ScanBuilder
     with SupportsPushDownRequiredColumns
     with SupportsPushDownFilters {
+  // Determine hash layout before Spark prunes columns. Wide hashes use their own field names.
+  private val hashFieldMode = schema.fieldNames.contains(options.fieldColumn)
+  RedisSchemas.requireDistinct(schema.fieldNames)
+  if (options.dataType != RedisDataType.Hash || hashFieldMode) {
+    RedisSchemas.requireDistinct(RedisSchemas.defaultSchema(options).fieldNames)
+  }
   schema.fields.foreach { field =>
     (options.dataType, field.name) match {
       case (RedisDataType.ListValue, "values") if options.listReadMode == RedisListReadMode.Array =>
@@ -25,12 +31,6 @@ class RedisScanBuilder(schema: StructType, options: RedisOptions)
   }
 
   private var requiredSchema: StructType = schema
-
-  // Whether hash keys are read in field/value "explode" mode. This MUST be decided from the full
-  // table schema, not from the (possibly pruned) required schema. Otherwise a query that prunes the
-  // field column (e.g. `SELECT key, value` or `SELECT count(*)`) would silently flip to wide-hash
-  // mode and return wrong data.
-  private val hashFieldMode: Boolean = schema.fieldNames.contains(options.fieldColumn)
 
   override def pruneColumns(requiredSchema: StructType): Unit = {
     this.requiredSchema = requiredSchema

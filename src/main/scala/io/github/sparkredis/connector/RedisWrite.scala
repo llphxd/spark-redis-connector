@@ -4,6 +4,7 @@ import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.connector.write._
 import org.apache.spark.sql.types.StructType
 import redis.clients.jedis.{Jedis, Response}
+import redis.clients.jedis.exceptions.JedisDataException
 
 import scala.collection.JavaConverters._
 import scala.collection.mutable.ArrayBuffer
@@ -55,6 +56,8 @@ class RedisBatchWrite(schema: StructType, options: RedisOptions, truncateRequest
         s"Redis ${options.dataType.name} write is missing required columns: ${missing.mkString(", ")}")
     }
     require(required.distinct.size == required.size, "Redis column names must be distinct")
+    // Ignore duplicate names only for columns this writer never reads.
+    RedisSchemas.requireDistinct(schema.fieldNames.filter(n => valueColumns.isEmpty || required.contains(n)))
     if (valueColumns.isEmpty) schema.fields.foreach(RedisRowCodec.validateScalar)
     else required.foreach(name => RedisRowCodec.validateScalar(schema(name)))
   }
@@ -75,10 +78,11 @@ class RedisDataWriter private[connector] (schema: StructType, options: RedisOpti
   private val pipeline = jedis.pipelined()
   private val hashFieldMode = schema.fieldNames.contains(options.fieldColumn)
   private lazy val hashFields = schema.fields.zipWithIndex.filterNot(_._1.name == options.keyColumn)
-  private val pendingCommands = ArrayBuffer.empty[() => Response[_]]
+  private val pendingCommands = ArrayBuffer.empty[() => (String, Response[_])]
   private var aborted = false
   // Deduplicate EXPIRE within a pipeline to bound memory by batch size.
-  private val expiredKeys = scala.collection.mutable.HashSet.empty[String]
+  private val expireCollections = options.ttlSeconds > 0 && options.dataType != RedisDataType.StringValue
+  private val pendingExpiry = scala.collection.mutable.HashSet.empty[String]
 
   override def write(record: InternalRow): Unit = {
     val logicalKey = RedisRowCodec.stringAt(record, schema, options.keyColumn)
@@ -88,16 +92,15 @@ class RedisDataWriter private[connector] (schema: StructType, options: RedisOpti
       case RedisDataType.StringValue =>
         val value = RedisRowCodec.stringAt(record, schema, options.valueColumn)
         if (options.ttlSeconds > 0) {
-          enqueue(pipeline.setex(key, options.ttlSeconds.toLong, value))
+          enqueue(key, pipeline.setex(key, options.ttlSeconds.toLong, value))
         } else {
-          enqueue(pipeline.set(key, value))
+          enqueue(key, pipeline.set(key, value))
         }
 
       case RedisDataType.Hash if hashFieldMode =>
         val field = RedisRowCodec.stringAt(record, schema, options.fieldColumn)
         val value = RedisRowCodec.stringAt(record, schema, options.valueColumn)
-        enqueue(pipeline.hset(key, field, value))
-        expireIfNeeded(key)
+        enqueue(key, pipeline.hset(key, field, value))
 
       case RedisDataType.Hash =>
         val values = hashFields.flatMap { case (field, index) =>
@@ -108,28 +111,24 @@ class RedisDataWriter private[connector] (schema: StructType, options: RedisOpti
           }
         }.toMap
         if (values.nonEmpty) {
-          enqueue(pipeline.hset(key, values.asJava))
-          expireIfNeeded(key)
+          enqueue(key, pipeline.hset(key, values.asJava))
         }
 
       case RedisDataType.SetValue =>
         val value = RedisRowCodec.stringAt(record, schema, options.valueColumn)
-        enqueue(pipeline.sadd(key, value))
-        expireIfNeeded(key)
+        enqueue(key, pipeline.sadd(key, value))
 
       case RedisDataType.ListValue =>
         val value = RedisRowCodec.stringAt(record, schema, options.valueColumn)
         options.listWriteCommand match {
-          case RedisListWriteCommand.LPush => enqueue(pipeline.lpush(key, value))
-          case RedisListWriteCommand.RPush => enqueue(pipeline.rpush(key, value))
+          case RedisListWriteCommand.LPush => enqueue(key, pipeline.lpush(key, value))
+          case RedisListWriteCommand.RPush => enqueue(key, pipeline.rpush(key, value))
         }
-        expireIfNeeded(key)
 
       case RedisDataType.SortedSet =>
         val member = RedisRowCodec.stringAt(record, schema, options.memberColumn)
         val score = RedisRowCodec.stringAt(record, schema, options.scoreColumn).toDouble
-        enqueue(pipeline.zadd(key, score, member))
-        expireIfNeeded(key)
+        enqueue(key, pipeline.zadd(key, score, member))
     }
     flushIfNeeded()
   }
@@ -140,38 +139,52 @@ class RedisDataWriter private[connector] (schema: StructType, options: RedisOpti
   }
 
   override def abort(): Unit = {
+    pendingExpiry.clear()
     aborted = true
     pendingCommands.clear()
   }
 
   override def close(): Unit = jedis.close()
 
-  private def expireIfNeeded(key: String): Unit = {
-    if (options.ttlSeconds > 0 && expiredKeys.add(key)) {
-      enqueue(pipeline.expire(key, options.ttlSeconds.toLong))
-    }
-  }
-
-  // Jedis can send a command when it is enqueued and flushes its socket buffer on close.
-  private def enqueue(command: => Response[_]): Unit = {
-    pendingCommands += (() => command)
+  // Delay Jedis calls until flush so abort can discard a whole unsent batch.
+  private def enqueue(key: String, command: => Response[_]): Unit = {
+    pendingCommands += (() => (key, command))
+    if (expireCollections) pendingExpiry += key
   }
 
   private def flushIfNeeded(): Unit = {
-    if (pendingCommands.size >= options.writePipelineSize) {
-      flush()
-    }
+    if (pendingCommands.size + pendingExpiry.size >= options.writePipelineSize) flush()
   }
 
   private def flush(): Unit = {
-    if (!aborted && pendingCommands.nonEmpty) {
-      val responses = pendingCommands.iterator.map(_()).toVector
-      pendingCommands.clear()
-      expiredKeys.clear()
-      pipeline.sync()
-      // Jedis stores Redis command errors in the responses and throws them from get().
-      responses.foreach(_.get())
+    if (aborted || pendingCommands.isEmpty) return
+    val writes = pendingCommands.iterator.map(_()).toVector
+    pendingCommands.clear()
+    pipeline.sync()
+
+    if (!expireCollections) {
+      writes.foreach(_._2.get())
+      return
     }
+
+    // A failed write (e.g. WRONGTYPE) must not expire the existing key.
+    // Finish TTLs for successful writes in the same batch before reporting the error.
+    val expirations = ArrayBuffer.empty[Response[_]]
+    var failure: Option[JedisDataException] = None
+    writes.foreach { case (key, reply) =>
+      try {
+        reply.get()
+        if (pendingExpiry.remove(key)) expirations += pipeline.expire(key, options.ttlSeconds.toLong)
+      } catch {
+        case e: JedisDataException => if (failure.isEmpty) failure = Some(e)
+      }
+    }
+    pendingExpiry.clear()
+    if (expirations.nonEmpty) {
+      pipeline.sync()
+      expirations.foreach(_.get())
+    }
+    failure.foreach(throw _)
   }
 }
 

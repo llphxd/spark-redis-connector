@@ -23,6 +23,8 @@ Wide layout:
 
 Without a custom schema, hashes are read as field/value rows. With a custom schema such as `key STRING, name STRING, age INT`, each Redis hash key becomes one Spark row and non-key columns are fetched with `HMGET`.
 
+The full schema determines the layout before column pruning. A column named `field` selects field/value mode by default. In that mode writes use only the key, field and value columns. For a wide schema such as `key STRING, field STRING, name STRING`, set `.option("field.column", "_redis_field")` on both reads and writes, choosing a name absent from the schema.
+
 ## SQL Read: Field/Value
 
 ```sql

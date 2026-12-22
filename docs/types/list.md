@@ -87,6 +87,8 @@ items.select("key", "value")
 
 If Spark retries a write task after Redis has already applied some of its `LPUSH` or `RPUSH` commands, the retry can add duplicate list elements.
 
+In array mode, key-only projections and `count(*)` use pipelined `TYPE` checks without fetching list elements. The Redis user needs permission to run `TYPE`.
+
 ## Type-Specific Options
 
 This section lists options most relevant to this Redis type. See the README Core Options section for the full option list.

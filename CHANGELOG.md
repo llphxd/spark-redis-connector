@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](docs/releases/v0.2.3.md)
+
+- Set collection TTLs only for keys with successful writes in each batch.
+- Reject conflicting read column names and duplicate write columns before deleting keys.
+- Use pipelined TYPE for List array reads that skip values. This requires TYPE permission.
+- Document hash field naming and overlapping overwrite risks. Cancel outdated PR runs and require the full matrix.
+
 ## [0.2.2](docs/releases/v0.2.2.md)
 
 - Include the Spark major version in Maven artifact IDs and JAR filenames (`spark3_2.12` and `spark4_2.13`). Update scripts that refer to the old filenames when upgrading.

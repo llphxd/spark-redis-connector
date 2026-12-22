@@ -40,10 +40,9 @@ class RedisPartitionReader private[connector] (
           Some(row(projectedHashFields.iterator.zip(values.iterator).toMap + (options.keyColumn -> logical(key))))
         } else None
       }
-    case RedisDataType.StringValue | RedisDataType.Hash =>
-      batched[String](_.`type`(_)) { (key, kind) =>
-        if (kind == options.dataType.name) Some(row(Map(options.keyColumn -> logical(key)))) else None
-      }
+    case RedisDataType.StringValue | RedisDataType.Hash => keysOfType()
+    case RedisDataType.ListValue if options.listReadMode == RedisListReadMode.Array &&
+        !schema.fieldNames.contains("values") => keysOfType()
     case RedisDataType.SetValue =>
       perKey { (key, id) =>
         scan[String](cursor => jedis.sscan(key, cursor, params))(identity).map { value =>
@@ -75,6 +74,11 @@ class RedisPartitionReader private[connector] (
   override def close(): Unit = jedis.close()
 
   private def logical(key: String): String = RedisKeyCodec.toLogicalKey(key, options)
+
+  private def keysOfType(): Iterator[InternalRow] =
+    batched[String](_.`type`(_)) { (key, kind) =>
+      if (kind == options.dataType.name) Some(row(Map(options.keyColumn -> logical(key)))) else None
+    }
 
   private def batched[A](send: (Pipeline, String) => Response[A])(
       decode: (String, A) => Option[InternalRow]): Iterator[InternalRow] = {
